@@ -70,8 +70,8 @@
 #define T48_SET_VCC_PIN		 0x2E
 #define T48_SET_VPP_PIN		 0x2F
 #define T48_SET_GND_PIN		 0x30
-#define T48_SET_PULLDOWNS	 0x31
-#define T48_SET_PULLUPS		 0x32
+#define T48_SET_PULLUPS		 0x31
+#define T48_SET_PULLDOWNS	 0x32
 #define T48_MEASURE_VOLTAGES	 0x33
 #define T48_READ_PINS		 0x35
 #define T48_SET_OUT		 0x36
@@ -91,7 +91,7 @@ typedef struct zif_pins_s {
 } zif_pins_t;
 
 /* clang-format off */
-/* 21 VPP pins. */
+/* 17 VPP pins. */
 static zif_pins_t vpp_pins[] =
 {
 	{ .pin = 31, .byte = 8, .mask = 0x01 },
@@ -110,12 +110,14 @@ static zif_pins_t vpp_pins[] =
 	{ .pin = 37, .byte = 9, .mask = 0x10 },
 	{ .pin = 38, .byte = 9, .mask = 0x20 },
 	{ .pin = 39, .byte = 9, .mask = 0x40 },
-	{ .pin = 40, .byte = 9, .mask = 0x80 }
+	{ .pin = 40, .byte = 9, .mask = 0x80 },
 
-        // J1?
+        /* J1 */
+
+	{ .pin = 41, .byte = 12, .mask = 0x01 }
 };
 
-/* 32 VCC Pins. */
+/* 34 VCC Pins. */
 static zif_pins_t vcc_pins[] =
 {
 	{ .pin = 1, .byte = 8, .mask = 0x01 },
@@ -150,12 +152,15 @@ static zif_pins_t vcc_pins[] =
 	{ .pin = 37, .byte = 11, .mask = 0x10 },
 	{ .pin = 38, .byte = 11, .mask = 0x20 },
 	{ .pin = 39, .byte = 11, .mask = 0x40 },
-	{ .pin = 40, .byte = 11, .mask = 0x80 }
+	{ .pin = 40, .byte = 11, .mask = 0x80 },
 
-        // J13?
+        /* J13 */
+	{ .pin = 53, .byte = 16, .mask = 0x01 },
+        /* J14 */
+	{ .pin = 54, .byte = 16, .mask = 0x02 }
 };
 
-/* 32 GND Pins. */
+/* 35 GND Pins. */
 static zif_pins_t gnd_pins[] =
 {
 	{ .pin = 1, .byte = 8, .mask = 0x80 },
@@ -192,9 +197,17 @@ static zif_pins_t gnd_pins[] =
 	{ .pin = 39, .byte = 11, .mask = 0x02 },
 	{ .pin = 40, .byte = 11, .mask = 0x01 },
 
-        // J6 and J8 ?
+        /* J6 */
+	{ .pin = 46, .byte = 16, .mask = 0x01 },
+        /* J8 */
+	{ .pin = 48, .byte = 16, .mask = 0x02 },
+        /* J16 */
+	{ .pin = 56, .byte = 16, .mask = 0x04 }
 };
-
+/* Indices to pin 1 for OVC tests */
+#define VPP1	7
+#define VCC1	0
+#define GND1	0
 
 /* 56 io pins. */
 
@@ -1374,4 +1387,244 @@ int t48_set_pin_drivers(minipro_handle_t *handle, pin_driver_t *pins)
 	if(err) return err;
 	/* Set VPP pins */
         return t48_set_vpp_pins(handle,pins,1);
+}
+
+static int zif_pin_state(uint8_t *msg, uint8_t pin)
+{
+	return (msg[8+(pin>>3)]>>(pin&7))&1;
+}
+
+/* Return 1 if ZIF/ICSP pin has no I/O pin associated with it */
+static int zif_no_io(uint8_t pin)
+{
+	if (pin == 51 || pin == 53 || pin == 55)
+		return 1;
+	return 0;
+}
+
+static int t48_check_pins(minipro_handle_t *handle, char *name, uint8_t cmd, zif_pins_t *pins, size_t npins,
+				int *perr)
+{
+	int i, j;
+	uint8_t check_level;
+	zif_pins_t *pin;
+	uint8_t msg[64];
+	if (t48_reset_state(handle))
+		return EXIT_FAILURE;
+	/* If testing GND set pullups and check level 0 otherwise pulldowns and 1 */
+	if (cmd == T48_SET_GND_PIN) {
+		if (t48_set_input_and_pullup(handle))
+			return EXIT_FAILURE;
+		check_level = 0;
+	} else {
+		if (t48_set_input_and_pulldown(handle))
+			return EXIT_FAILURE;
+		check_level = 1;
+	}
+	fprintf(stderr, "Testing %d %s pins\n", (int)npins, name);
+	for (i = 0, pin = pins; i < npins; i++, pin++) {
+		memset(msg, 0, sizeof(msg));
+		msg[0] = cmd;
+		msg[pin->byte] = pin->mask;
+		if (msg_send(handle->usb_handle, msg, 64))
+			return EXIT_FAILURE;
+		msg[0] = T48_READ_PINS;
+		if (msg_send(handle->usb_handle, msg, 8))
+			return EXIT_FAILURE;
+		if (msg_recv(handle->usb_handle, msg, sizeof(msg)))
+			return EXIT_FAILURE;
+		if (msg[1]) {
+			msg[0] = T48_RESET_PIN_DRIVERS;
+			if (msg_send(handle->usb_handle, msg, 10)) {
+				return EXIT_FAILURE;
+			}
+			if (minipro_end_transaction(handle)) {
+				return EXIT_FAILURE;
+			}
+			fprintf(stderr,
+				"Overcurrent protection detected while testing %s pin driver "
+				"%u!\007\n",
+				name, pin->pin);
+			return EXIT_FAILURE;
+		}
+		if (!zif_no_io(pin->pin - 1)) {
+			int pin_ok = zif_pin_state(msg, pin->pin - 1) == check_level;
+			fprintf(stderr, "%s pin %u state is %s\n", name, pin->pin, pin_ok ? "Good" : "Bad");
+			if (!pin_ok)
+				(*perr)++;
+		}
+		/* Check all other pins do *not* match expected value */
+		for (j = 0; j < T48_NPINS; j++) {
+			if (j == pin->pin - 1)
+				continue;
+			/* Skip unconnected J1 pins */
+			if (zif_no_io(j))
+				continue;
+			if (zif_pin_state(msg, j) == check_level) {
+				fprintf(stderr, "Unexpected state of pin %u when testing %s pin %u: shorted?\n",
+												j + 1, name, pin->pin);
+				(*perr)++;
+			}
+		}
+	}
+	return EXIT_SUCCESS;
+}
+
+static int t48_check_logic(minipro_handle_t *handle, uint8_t level, int *perr)
+{
+	int i, j;
+	uint8_t msg[64];
+	fprintf(stderr, "Testing 53 Logic level %u pins\n", level);
+	for (i = 0; i < T48_NPINS; i++) {
+		/* Unconnected ICSP pins can't be set to logic 1/0 so ignore them */
+		if (zif_no_io(i))
+			continue;
+		if (level) {
+			if (t48_set_input_and_pulldown(handle))
+				return EXIT_FAILURE;
+		} else {
+			if (t48_set_input_and_pullup(handle))
+				return EXIT_FAILURE;
+		}
+
+		memset(msg, 0, sizeof(msg));
+		msg[0] = T48_SET_OUT;
+		msg[1] = level;
+		msg[4] = i;
+		if (msg_send(handle->usb_handle, msg, 8))
+			return EXIT_FAILURE;
+
+		msg[0] = T48_READ_PINS;
+		if (msg_send(handle->usb_handle, msg, 8))
+			return EXIT_FAILURE;
+		if (msg_recv(handle->usb_handle, msg, sizeof(msg)))
+			return EXIT_FAILURE;
+		if (msg[1]) {
+			msg[0] = T48_RESET_PIN_DRIVERS;
+			if (msg_send(handle->usb_handle, msg, 10)) {
+				return EXIT_FAILURE;
+			}
+			if (minipro_end_transaction(handle)) {
+				return EXIT_FAILURE;
+			}
+			fprintf(stderr,
+				"Overcurrent protection detected while testing logic %u pin driver "
+				"%u!\007\n",
+				level, i + 1);
+			return EXIT_FAILURE;
+		}
+		if (!zif_no_io(i)) {
+			int pin_ok = zif_pin_state(msg, i) == level;
+			fprintf(stderr, "Logic %u pin %u state is %s\n", level, i + 1, pin_ok ? "Good" : "Bad");
+			if (!pin_ok)
+				(*perr)++;
+		}
+		/* Check all other pins do *not* match expected value */
+		for (j = 0; j < T48_NPINS; j++) {
+			if (j == i)
+				continue;
+			/* Skip unconnected ICSP pins */
+			if (zif_no_io(j))
+				continue;
+			if (zif_pin_state(msg, j) == level) {
+				fprintf(stderr, "Unexpected state of pin %u when testing logic %u pin %u: shorted?\n",
+												j + 1, level, i + 1);
+				(*perr)++;
+			}
+		}
+	}
+	return EXIT_SUCCESS;
+}
+
+/* Minipro hardware check */
+int t48_hardware_check(minipro_handle_t *handle)
+{
+	int nerr = 0;
+	uint8_t msg[64];
+	if (t48_check_pins(handle, "VPP", T48_SET_VPP_PIN, vpp_pins, sizeof(vpp_pins)/sizeof(zif_pins_t), &nerr))
+		return EXIT_FAILURE;
+	fprintf(stderr, "\n");
+	if (t48_check_pins(handle, "VCC", T48_SET_VCC_PIN, vcc_pins, sizeof(vcc_pins)/sizeof(zif_pins_t), &nerr))
+		return EXIT_FAILURE;
+	fprintf(stderr, "\n");
+	if (t48_check_pins(handle, "GND", T48_SET_GND_PIN, gnd_pins, sizeof(gnd_pins)/sizeof(zif_pins_t), &nerr))
+		return EXIT_FAILURE;
+	fprintf(stderr, "\n");
+	if (t48_check_logic(handle, 0, &nerr))
+		return EXIT_FAILURE;
+	fprintf(stderr, "\n");
+	if (t48_check_logic(handle, 1, &nerr))
+		return EXIT_FAILURE;
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_RESET_PIN_DRIVERS;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	msg[0] = T48_SET_GND_PIN;
+	msg[gnd_pins[GND1].byte] = gnd_pins[GND1].mask;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_SET_VPP_PIN;
+	msg[vpp_pins[VPP1].byte] = vpp_pins[VPP1].mask;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_READ_PINS;
+	if (msg_send(handle->usb_handle, msg, 8))
+		return EXIT_FAILURE;
+	if (msg_recv(handle->usb_handle, msg, sizeof(msg)))
+		return EXIT_FAILURE;
+
+	fprintf(stderr, "\n");
+	if (msg[1]) {
+		fprintf(stderr, "VPP overcurrent protection is OK.\n");
+	} else {
+		fprintf(stderr, "VPP overcurrent protection failed!\007\n");
+		nerr++;
+	}
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_RESET_PIN_DRIVERS;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	msg[0] = T48_SET_GND_PIN;
+	msg[gnd_pins[GND1].byte] = gnd_pins[GND1].mask;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_SET_VCC_PIN;
+	msg[vcc_pins[VCC1].byte] = vcc_pins[VCC1].mask;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_READ_PINS;
+	if (msg_send(handle->usb_handle, msg, 8))
+		return EXIT_FAILURE;
+	if (msg_recv(handle->usb_handle, msg, sizeof(msg)))
+		return EXIT_FAILURE;
+
+	if (msg[1]) {
+		fprintf(stderr, "VCC overcurrent protection is OK.\n");
+	} else {
+		fprintf(stderr, "VCC overcurrent protection failed!\007\n");
+		nerr++;
+	}
+
+	memset(msg, 0, sizeof(msg));
+	msg[0] = T48_RESET_PIN_DRIVERS;
+	if (msg_send(handle->usb_handle, msg, 10))
+		return EXIT_FAILURE;
+
+	if (nerr)
+		fprintf(stderr, "\nHardware test completed with %u error(s).\007\n", nerr);
+	else
+		fprintf(stderr, "\nHardware test completed successfully!\n");
+	return EXIT_SUCCESS;
 }
