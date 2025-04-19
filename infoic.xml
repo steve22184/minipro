@@ -237767,6 +237767,29 @@
           config="NULL"
       />
     </custom>
+    <custom name="Intel">
+          <ic name="2316@DIP24"
+          type="1"
+          protocol_id="0x80000001"
+          variant="0x81"
+          read_buffer_size="0x10"
+          write_buffer_size="0x00"
+          code_memory_size="0x0800"
+          data_memory_size="0x00"
+          data_memory2_size="0x00"
+          page_size="0x0000"
+          pages_per_block="0x0000"
+          chip_id="0x00000000"
+          voltages="0x0900"
+          pulse_delay="0x0000"
+          flags="0x00000000"
+          chip_info="0x0000"
+          pin_map="0x0017"
+          blank_value = "0x00"
+          package_details="0x18000000"
+          config="NULL"
+      />
+    </custom>
     <custom
         name="SIGNETICS"
       >
@@ -331933,6 +331956,29 @@
       />
     </custom
     >
+    <custom name="Intel">
+          <ic name="2316@DIP24"
+          type="1"
+          protocol_id="0x80000001"
+          variant="0x81"
+          read_buffer_size="0x10"
+          write_buffer_size="0x00"
+          code_memory_size="0x0800"
+          data_memory_size="0x00"
+          data_memory2_size="0x00"
+          page_size="0x0000"
+          pages_per_block="0x0000"
+          chip_id="0x00000000"
+          voltages="0x0900"
+          pulse_delay="0x0000"
+          flags="0x00000000"
+          chip_info="0x0000"
+          pin_map="0x0017"
+          blank_value = "0x00"
+          package_details="0x18000000"
+          config="NULL"
+      />
+    </custom>
     <custom
         name="SIGNETICS"
       >
