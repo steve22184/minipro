@@ -1380,7 +1380,7 @@ int write_page_ram(minipro_handle_t *handle, uint8_t *buffer, uint8_t type,
 				  0;
 
 	/* Initialize progress reporting */
-	progress_status("Writing  %s...  ", -1, 0, name);
+	progress_status("Writing %s...  ", -1, 0, name);
 
 	for (size_t i = 0; i < ds.block_count; i++) {
 		/* Translating address to protocol-specific */
@@ -3338,7 +3338,6 @@ int main(int argc, char **argv)
 
 	/* Check for unsupported devices */
 	switch (device->chip_type) {
-	case MP_SRAM:
 	case MP_NAND:
 	case MP_EMMC:
 	case MP_VGA:
